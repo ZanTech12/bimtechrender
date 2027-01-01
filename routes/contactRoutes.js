@@ -1,13 +1,14 @@
 
 const express = require("express");
 const { Resend } = require("resend");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 
 const router = express.Router();
 
+// Initialise Resend
 const resend = new Resend(process.env.RESEND_API_KEY);
 
-// Limit repeated contact submissions
+// Contact form rate limiter
 const contactLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
@@ -19,7 +20,26 @@ const contactLimiter = rateLimit({
   },
 });
 
+// Escape HTML content
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;",
+  })[char]);
+
+// Contact email endpoint
 router.post("/", contactLimiter, async (req, res) => {
+  const requestTime = new Date().toISOString();
+
+  console.log("\n======================================");
+  console.log("       NEW CONTACT FORM REQUEST");
+  console.log("======================================");
+  console.log("Timestamp:", requestTime);
+  console.log("Request received: YES");
+
   try {
     const {
       name,
@@ -27,7 +47,7 @@ router.post("/", contactLimiter, async (req, res) => {
       school,
       service,
       message,
-    } = req.body;
+    } = req.body || {};
 
     // Validate required fields
     if (
@@ -38,6 +58,8 @@ router.post("/", contactLimiter, async (req, res) => {
       !email.trim() ||
       !message.trim()
     ) {
+      console.error("Validation failed: Required fields missing.");
+
       return res.status(400).json({
         success: false,
         message: "Please provide your name, email and message.",
@@ -52,7 +74,7 @@ router.post("/", contactLimiter, async (req, res) => {
       typeof service === "string" ? service.trim() : "";
     const cleanMessage = message.trim();
 
-    // Length validation
+    // Validate lengths
     if (
       cleanName.length > 150 ||
       cleanEmail.length > 254 ||
@@ -60,36 +82,39 @@ router.post("/", contactLimiter, async (req, res) => {
       cleanService.length > 100 ||
       cleanMessage.length > 5000
     ) {
+      console.error("Validation failed: Field length exceeded.");
+
       return res.status(400).json({
         success: false,
         message: "One or more fields exceed the allowed length.",
       });
     }
 
-    // Email validation
+    // Validate email address
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!emailRegex.test(cleanEmail)) {
+      console.error("Validation failed: Invalid email address.");
+
       return res.status(400).json({
         success: false,
         message: "Please provide a valid email address.",
       });
     }
 
-    if (!process.env.RESEND_API_KEY) {
-      console.error("RESEND_API_KEY is missing.");
-
-      return res.status(500).json({
-        success: false,
-        message: "Email service is not configured.",
-      });
-    }
-
+    // Check Resend configuration
     if (
+      !process.env.RESEND_API_KEY ||
       !process.env.RECIPIENT_EMAIL ||
       !process.env.SENDER_EMAIL
     ) {
-      console.error("Email configuration is incomplete.");
+      console.error("EMAIL CONFIGURATION ERROR");
+
+      console.error({
+        apiKeyConfigured: Boolean(process.env.RESEND_API_KEY),
+        recipientConfigured: Boolean(process.env.RECIPIENT_EMAIL),
+        senderConfigured: Boolean(process.env.SENDER_EMAIL),
+      });
 
       return res.status(500).json({
         success: false,
@@ -97,15 +122,14 @@ router.post("/", contactLimiter, async (req, res) => {
       });
     }
 
-    // Escape HTML to prevent injected markup
-    const escapeHtml = (value) =>
-      String(value).replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#039;",
-      })[char]);
+    console.log("Customer:", cleanName);
+    console.log("Customer Email:", cleanEmail);
+    console.log("School:", cleanSchool || "Not provided");
+    console.log("Service:", cleanService || "Not specified");
+    console.log("Recipient:", process.env.RECIPIENT_EMAIL);
+    console.log("Sender:", process.env.SENDER_EMAIL);
+    console.log("Resend API: READY");
+    console.log("Sending email to Resend...");
 
     const safeName = escapeHtml(cleanName);
     const safeEmail = escapeHtml(cleanEmail);
@@ -147,11 +171,8 @@ router.post("/", contactLimiter, async (req, res) => {
               <h2>Contact Details</h2>
 
               <p><strong>Full Name:</strong> ${safeName}</p>
-
               <p><strong>Email:</strong> ${safeEmail}</p>
-
               <p><strong>School:</strong> ${safeSchool}</p>
-
               <p><strong>Service Interest:</strong> ${safeService}</p>
 
               <hr style="border:0;border-top:1px solid #e2e8f0;margin:25px 0;" />
@@ -184,8 +205,14 @@ router.post("/", contactLimiter, async (req, res) => {
       `,
     });
 
+    // Handle Resend errors
     if (error) {
-      console.error("Resend delivery error:", error);
+      console.error("\n======================================");
+      console.error("       RESEND EMAIL FAILED");
+      console.error("======================================");
+      console.error("Error:", error);
+      console.error("Timestamp:", new Date().toISOString());
+      console.error("======================================\n");
 
       return res.status(502).json({
         success: false,
@@ -193,18 +220,28 @@ router.post("/", contactLimiter, async (req, res) => {
       });
     }
 
+    if (!data || !data.id) {
+      console.error("Resend returned no email ID:", data);
+
+      return res.status(502).json({
+        success: false,
+        message: "Email service did not confirm the request.",
+      });
+    }
+
+    // Resend API accepted the email request
     console.log("\n======================================");
-console.log("       RESEND EMAIL DELIVERY");
-console.log("======================================");
-console.log("Status: SUCCESS");
-console.log("Recipient:", process.env.RECIPIENT_EMAIL);
-console.log("Sender:", process.env.SENDER_EMAIL);
-console.log("Customer:", cleanName);
-console.log("Customer Email:", cleanEmail);
-console.log("Service:", cleanService || "Not specified");
-console.log("Resend Email ID:", data.id);
-console.log("Timestamp:", new Date().toISOString());
-console.log("======================================\n");
+    console.log("       RESEND EMAIL ACCEPTED");
+    console.log("======================================");
+    console.log("Status: SUCCESS");
+    console.log("Recipient:", process.env.RECIPIENT_EMAIL);
+    console.log("Sender:", process.env.SENDER_EMAIL);
+    console.log("Customer:", cleanName);
+    console.log("Customer Email:", cleanEmail);
+    console.log("Service:", cleanService || "Not specified");
+    console.log("Resend Email ID:", data.id);
+    console.log("Timestamp:", new Date().toISOString());
+    console.log("======================================\n");
 
     return res.status(200).json({
       success: true,
@@ -213,7 +250,12 @@ console.log("======================================\n");
     });
 
   } catch (error) {
-    console.error("Contact route error:", error);
+    console.error("\n======================================");
+    console.error("       CONTACT EMAIL EXCEPTION");
+    console.error("======================================");
+    console.error("Error:", error.message);
+    console.error("Timestamp:", new Date().toISOString());
+    console.error("======================================\n");
 
     return res.status(500).json({
       success: false,
