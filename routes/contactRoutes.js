@@ -193,7 +193,18 @@ router.post("/", contactLimiter, async (req, res) => {
       });
     }
 
-    console.log("Contact enquiry sent successfully:", data.id);
+    console.log("\n======================================");
+console.log("       RESEND EMAIL DELIVERY");
+console.log("======================================");
+console.log("Status: SUCCESS");
+console.log("Recipient:", process.env.RECIPIENT_EMAIL);
+console.log("Sender:", process.env.SENDER_EMAIL);
+console.log("Customer:", cleanName);
+console.log("Customer Email:", cleanEmail);
+console.log("Service:", cleanService || "Not specified");
+console.log("Resend Email ID:", data.id);
+console.log("Timestamp:", new Date().toISOString());
+console.log("======================================\n");
 
     return res.status(200).json({
       success: true,
